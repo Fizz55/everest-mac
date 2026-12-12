@@ -606,6 +606,14 @@ struct SystemPage: View {
                     .toggleStyle(.switch)
                     .tint(Theme.emerald)
                     Caption(tr("system.metricsEvery"))
+                    Toggle(isOn: Binding(get: { model.config.volumeSync },
+                                         set: { model.config.volumeSync = $0; model.persist() })) {
+                        Text(tr("system.syncVolume"))
+                            .font(.ui(12.5)).foregroundStyle(Theme.text)
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Theme.emerald)
+                    Caption(tr("system.syncVolumeNote"))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

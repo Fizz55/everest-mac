@@ -323,7 +323,7 @@ enum Daemon {
             // `VolumeWatcher`), so the dial keeps up with the volume keys
             // without reading it when nothing changes; and once at the start
             // of each connection or when the feed is switched on.
-            if cfg.monitorMode, VolumeWatcher.takeChange() || volumeDue {
+            if cfg.volumeSync, VolumeWatcher.takeChange() || volumeDue {
                 volumeDue = false
                 if let v = Metrics.defaultOutputVolume() { kb.sendVolume(v) }
             }

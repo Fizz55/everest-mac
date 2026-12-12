@@ -125,7 +125,8 @@ struct Config: Codable {
     var clockStyle: String = "analog"        // analog | digital
     var clockFormat: String = "24h"          // 12h | 24h
     var dialImagePath: String?               // last dial image, for the preview
-    var monitorMode: Bool = true             // push metrics in the listen loop
+    var monitorMode: Bool = true             // push CPU, GPU, RAM, disk, network in the listen loop
+    var volumeSync: Bool = true              // keep the dial's volume readout on the Mac's volume
     var mainDisplayMode: String = "clock"    // mode applied when listen starts
     var applyClockOnStart: Bool = true
     /// The keyboard keeps its own action for D1–D4 (a Windows-style shortcut:
@@ -206,7 +207,7 @@ struct Config: Codable {
     // MARK: Codable (with migration from the single-profile format)
 
     enum CodingKeys: String, CodingKey {
-        case clockStyle, clockFormat, dialImagePath, monitorMode, mainDisplayMode, applyClockOnStart
+        case clockStyle, clockFormat, dialImagePath, monitorMode, volumeSync, mainDisplayMode, applyClockOnStart
         case language, padBrightness, nightSleepsDisplays, layoutOverride, lastLayout, keepFlashActions, daemonEnabled, keepRunning, profiles, selectedProfile, autoSwitch, defaultProfile
         case hideDockIcon
         case buttons, lighting   // legacy
@@ -218,6 +219,8 @@ struct Config: Codable {
         clockFormat = try c.decodeIfPresent(String.self, forKey: .clockFormat) ?? "24h"
         dialImagePath = try c.decodeIfPresent(String.self, forKey: .dialImagePath)
         monitorMode = try c.decodeIfPresent(Bool.self, forKey: .monitorMode) ?? true
+        // Files from before the split: the volume went with the metrics.
+        volumeSync = try c.decodeIfPresent(Bool.self, forKey: .volumeSync) ?? monitorMode
         mainDisplayMode = try c.decodeIfPresent(String.self, forKey: .mainDisplayMode) ?? "clock"
         applyClockOnStart = try c.decodeIfPresent(Bool.self, forKey: .applyClockOnStart) ?? true
         keepFlashActions = try c.decodeIfPresent(Bool.self, forKey: .keepFlashActions) ?? false
@@ -265,6 +268,7 @@ struct Config: Codable {
         try c.encode(clockFormat, forKey: .clockFormat)
         try c.encodeIfPresent(dialImagePath, forKey: .dialImagePath)
         try c.encode(monitorMode, forKey: .monitorMode)
+        try c.encode(volumeSync, forKey: .volumeSync)
         try c.encode(mainDisplayMode, forKey: .mainDisplayMode)
         try c.encode(applyClockOnStart, forKey: .applyClockOnStart)
         try c.encode(keepFlashActions, forKey: .keepFlashActions)
