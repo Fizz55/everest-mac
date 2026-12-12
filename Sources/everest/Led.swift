@@ -564,6 +564,8 @@ final class LedPlayer {
             // A Thread's own autorelease pool drains only when it exits:
             // each attempt and each frame gets a pool of its own.
             while self.running { autoreleasepool {
+                // The keyboard is starting up: no session yet.
+                if KeyboardSettle.active { Thread.sleep(forTimeInterval: 0.5); return }
                 guard let kb = try? Keyboard() else {
                     if !announced { self.onConnection?(false); announced = true }
                     Thread.sleep(forTimeInterval: 1)
@@ -578,7 +580,7 @@ final class LedPlayer {
                 var failures = 0
                 while self.running && failures < 5 { autoreleasepool {
                     // A picture upload owns the channel for a while.
-                    if FlashBusy.active { Thread.sleep(forTimeInterval: 0.3); return }
+                    if FlashBusy.active || KeyboardSettle.active { Thread.sleep(forTimeInterval: 0.3); return }
                     let frameStart = Date()
                     let frame = LedRenderer.render(self.currentEffect, time: frameStart.timeIntervalSince(t0))
                     self.lock.lock(); self.lastFrame = frame; self.lock.unlock()

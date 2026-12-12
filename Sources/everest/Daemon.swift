@@ -20,6 +20,35 @@ enum FlashBusy {
     }
 }
 
+/// Marker file: the keyboard has just come back (Mac woke, keyboard plugged
+/// in, connection lost) and everybody stays off the vendor channel until it
+/// has finished starting up. Talking to it during that time — the daemon's
+/// startup writes and the app's polling, from two processes at once — left
+/// it silent on the vendor channel until it was replugged ("firmware
+/// unreadable" after nearly every wake behind a dock).
+enum KeyboardSettle {
+    /// How long the keyboard is left alone. After a replug it needs about
+    /// 5 s before it answers `11 00`.
+    static let quiet: TimeInterval = 8
+
+    static var url: URL { Config.directory.appendingPathComponent(".keyboard-settling") }
+
+    static func start() {
+        try? FileManager.default.createDirectory(at: Config.directory, withIntermediateDirectories: true)
+        try? Data().write(to: url)
+    }
+
+    /// Seconds of quiet left, 0 when the keyboard may be talked to.
+    static var remaining: TimeInterval {
+        guard let d = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return 0 }
+        let left = quiet - Date().timeIntervalSince(d)
+        // A marker from the future (clock changed) must not silence anyone.
+        return left > quiet ? 0 : max(0, left)
+    }
+
+    static var active: Bool { remaining > 0 }
+}
+
 /// Button listener: keeps the vendor channel alive, turns display-key presses
 /// into actions, keeps the clock in sync and (optionally) pushes monitor
 /// values to the dial. It survives the keyboard being unplugged: the HID
@@ -96,10 +125,25 @@ enum Daemon {
         NightScreens.start()
 
         var waiting: String?
+        var absent = false
+        var lastPass = Date()
         // This loop runs on the main thread with no run loop to drain
         // autoreleased objects: each pass has its own pool, or every attempt
         // and every session tick piles up for the life of the process.
         while true { autoreleasepool {
+            // A long gap between two passes: the Mac slept. The dock and the
+            // keyboard come back with it, so let the keyboard start up first.
+            if Date().timeIntervalSince(lastPass) > sleepGap { settle("the Mac woke") }
+            lastPass = Date()
+            // Back after being gone: the same, before the first query.
+            if absent, Keyboard.isPresent {
+                absent = false
+                settle("keyboard plugged in")
+            }
+            if KeyboardSettle.active {
+                Thread.sleep(forTimeInterval: 0.5)
+                return
+            }
             let kb: Keyboard
             do {
                 kb = try Keyboard()
@@ -107,6 +151,7 @@ enum Daemon {
                 // Not found, or found but on a firmware this code was not
                 // tested with: say which, once, and keep checking so that a
                 // replug after a firmware update is picked up.
+                if case TransportError.notFound = error { absent = true }
                 let why = error is Keyboard.OpenError ? "keyboard left alone — \(error)" : "keyboard not found — waiting for it"
                 if waiting != why { log(why); waiting = why }
                 Thread.sleep(forTimeInterval: error is Keyboard.OpenError ? 3 : 1)
@@ -118,9 +163,27 @@ enum Daemon {
             ActiveProfile.current = nil
             kb.close()
             log("keyboard connection lost — reconnecting")
-            Thread.sleep(forTimeInterval: 1)
+            settle(nil)
+            lastPass = Date()
         } }
     }
+
+    /// A pass of the listen loop or a session tick this far apart means the
+    /// Mac was asleep in between.
+    private static let sleepGap: TimeInterval = 20
+
+    /// Leave the keyboard alone while it starts up (see `KeyboardSettle`).
+    private static func settle(_ why: String?) {
+        if let why { log("\(why) — leaving the keyboard alone for \(Int(KeyboardSettle.quiet)) s while it starts up") }
+        KeyboardSettle.start()
+    }
+
+    /// Profiles whose D1–D4 key actions were neutralised by this process.
+    /// Each neutralisation writes the key-action flash; the flash keeps it
+    /// over a sleep or a replug, so once per profile for the life of the
+    /// listener is enough (it used to be once per connection: after every
+    /// wake, on a keyboard that was still starting up).
+    private static var neutralised = Set<Int>()
 
     /// One connection's worth of work; returns when the keyboard is gone.
     private static func session(_ kb: Keyboard, verbose: Bool) {
@@ -129,8 +192,7 @@ enum Daemon {
 
         // The keyboard's own D1–D4 shortcuts would fire next to our actions.
         // Each neutralisation writes the key-action flash, so once per
-        // profile and connection is enough.
-        var neutralised = Set<Int>()
+        // profile is enough (see `neutralised`).
         func neutralise(_ profile: Int) {
             guard !cfg.keepFlashActions, !neutralised.contains(profile) else { return }
             kb.neutraliseKeyActions()
@@ -189,8 +251,18 @@ enum Daemon {
         // One pass of the session; false once the keyboard is gone. Each pass
         // drains its own autorelease pool (see `listen`): the front-app
         // query, the marker and config stat calls all autorelease objects.
+        var lastTick = Date()
         func tick() -> Bool {
             let now = Date()
+
+            // The Mac slept since the last pass: this handle is from before
+            // the sleep. Drop it; the listen loop waits for the keyboard to
+            // start up and opens a fresh one.
+            if now.timeIntervalSince(lastTick) > sleepGap {
+                log("the Mac woke — reconnecting")
+                return false
+            }
+            lastTick = now
 
             // A picture upload owns the channel: stay quiet until it is done.
             if FlashBusy.active {

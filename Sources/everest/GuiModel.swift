@@ -219,6 +219,11 @@ final class EverestModel: ObservableObject {
             Task { @MainActor [weak self] in self?.pollProfile() }
         }
         pollProfile()
+        // The keyboard comes back with the Mac (and the dock): nobody talks
+        // to it until it has started up (see `KeyboardSettle`).
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in KeyboardSettle.start() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -312,7 +317,8 @@ final class EverestModel: ObservableObject {
         followNightMode()
         // Stay off the channel during a picture upload — ours, or one started
         // from the command line (it leaves the FlashBusy marker).
-        guard keyUpload == nil, !FlashBusy.active else { return }
+        // Nor while the keyboard is starting up (after a wake or a replug).
+        guard keyUpload == nil, !FlashBusy.active, !KeyboardSettle.active else { return }
         device.async { [weak self] in
             guard let kb = try? Keyboard(allowUnsupported: true) else {
                 DispatchQueue.main.async {

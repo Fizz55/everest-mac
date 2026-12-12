@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 
 /// High-level operations on the keyboard. Every method is synchronous and
 /// leaves the HID session usable for the next call.
@@ -64,6 +65,19 @@ final class Keyboard {
     }
 
     func close() { transport.close() }
+
+    /// Cheap presence check that opens nothing and sends nothing.
+    static var isPresent: Bool {
+        var it: io_iterator_t = 0
+        let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
+        match["idVendor"] = Transport.vendorID
+        match["idProduct"] = Transport.productID
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, match, &it) == KERN_SUCCESS else { return false }
+        defer { IOObjectRelease(it) }
+        let s = IOIteratorNext(it)
+        if s != 0 { IOObjectRelease(s); return true }
+        return false
+    }
 
     /// The answer to command `0x11 <cmd>`. The keyboard sends every answer to
     /// every program that has the HID device open (the daemon's keep-alives

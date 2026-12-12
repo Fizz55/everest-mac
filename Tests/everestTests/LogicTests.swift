@@ -407,6 +407,21 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(FlashBusy.active)
     }
 
+    func testKeyboardSettleMarker() throws {
+        XCTAssertFalse(KeyboardSettle.active)
+        KeyboardSettle.start()
+        XCTAssertTrue(KeyboardSettle.active)
+        XCTAssertLessThanOrEqual(KeyboardSettle.remaining, KeyboardSettle.quiet)
+        // Expires on its own: a marker left by a crash silences nobody.
+        let old = Date().addingTimeInterval(-KeyboardSettle.quiet - 1)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: KeyboardSettle.url.path)
+        XCTAssertFalse(KeyboardSettle.active)
+        // Nor does one dated in the future (the clock was set back).
+        let future = Date().addingTimeInterval(3600)
+        try FileManager.default.setAttributes([.modificationDate: future], ofItemAtPath: KeyboardSettle.url.path)
+        XCTAssertFalse(KeyboardSettle.active)
+    }
+
     func testPresets() {
         XCTAssertEqual(Set(ButtonPreset.all.map(\.id)).count, ButtonPreset.all.count, "preset ids are unique")
         for p in ButtonPreset.all {

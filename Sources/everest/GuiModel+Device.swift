@@ -27,6 +27,12 @@ extension EverestModel {
     }
 
     func refreshDevice() {
+        // The keyboard is starting up: ask once it is done.
+        let wait = KeyboardSettle.remaining
+        if wait > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.2) { [weak self] in self?.refreshDevice() }
+            return
+        }
         device.async { [weak self] in
             // Read-only open: the firmware check below decides whether
             // anything else may talk to the keyboard.
