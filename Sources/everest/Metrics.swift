@@ -187,6 +187,18 @@ enum Metrics {
             return vol
         }
 
+        // Muted reads as 0, as the volume readout should show it.
+        var muted = UInt32(0)
+        var msize = UInt32(MemoryLayout<UInt32>.size)
+        var maddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectHasProperty(deviceID, &maddr),
+           AudioObjectGetPropertyData(deviceID, &maddr, 0, nil, &msize, &muted) == noErr, muted != 0 {
+            return 0
+        }
+
         let candidates: [AudioObjectPropertyElement] = [
             kAudioObjectPropertyElementMain, 1, 2,
         ]

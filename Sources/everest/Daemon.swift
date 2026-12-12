@@ -176,6 +176,8 @@ enum Daemon {
         var lastAction = Date.distantPast
         var lastClock = Date()
         var lastMetrics = Date.distantPast
+        var lastVolume: UInt8?
+        var lastVolumeSent = Date.distantPast
         var lastReply = Date()
 
         log("listening — \(cfg.buttons(for: profile).enumerated().map { "D\($0.offset + 1): \($0.element.name ?? $0.element.action.type.rawValue)" }.joined(separator: ", "))")
@@ -314,7 +316,17 @@ enum Daemon {
                 kb.sendMetric(index: 2, value: m.disk)
                 kb.sendMetric(index: 3, value: m.networkMBs)
                 kb.sendMetric(index: 4, value: m.ram)
-                if let v = m.volumeLevel { kb.sendVolume(v) }
+            }
+
+            // The volume follows every pass (a CoreAudio read is cheap):
+            // sent at once when it changes, so the dial keeps up with the
+            // volume keys, and again every second in case the dial counted
+            // a turn of its own.
+            if cfg.monitorMode, let v = Metrics.defaultOutputVolume(),
+               v != lastVolume || now.timeIntervalSince(lastVolumeSent) >= 1 {
+                kb.sendVolume(v)
+                lastVolume = v
+                lastVolumeSent = now
             }
 
             if now.timeIntervalSince(lastClock) >= 60 {
