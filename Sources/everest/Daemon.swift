@@ -239,6 +239,7 @@ enum Daemon {
         var lastClock = Date()
         var lastMetrics = Date.distantPast
         var volumeDue = true
+        var lastVolume: UInt8?
         VolumeWatcher.start()
         var lastReply = Date()
 
@@ -396,8 +397,13 @@ enum Daemon {
             // without reading it when nothing changes; and once at the start
             // of each connection or when the feed is switched on.
             if cfg.volumeSync, VolumeWatcher.takeChange() || volumeDue {
+                // One change can come as several notifications (the main
+                // element and the channels): send each new value once.
+                if let v = Metrics.defaultOutputVolume(), v != lastVolume || volumeDue {
+                    kb.sendVolume(v)
+                    lastVolume = v
+                }
                 volumeDue = false
-                if let v = Metrics.defaultOutputVolume() { kb.sendVolume(v) }
             }
 
             if now.timeIntervalSince(lastClock) >= 60 {
