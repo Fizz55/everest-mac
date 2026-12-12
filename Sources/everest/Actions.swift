@@ -109,16 +109,20 @@ enum ActionRunner {
     ]
 
     static func sendKeys(_ combo: String) {
-        let parts = combo.lowercased()
-            .replacingOccurrences(of: " ", with: "")
-            .split(separator: "+")
-            .map(String.init)
+        let parts = keyParts(combo)
         guard !parts.isEmpty else { return }
 
+        // Play/pause, next and previous go straight to the app that is
+        // playing: macOS ignores a synthetic media key (seen on macOS 27),
+        // and this route needs no Accessibility permission.
+        if parts.count == 1, let command = nowPlayingCommands[parts[0]], sendNowPlaying(command) { return }
         if parts.count == 1, let id = mediaKeys[parts[0]] {
             postMediaKey(id)
             return
         }
+        // The system's Lock Screen shortcut: lock directly, which needs no
+        // Accessibility permission either (granting it takes an admin).
+        if Set(parts) == lockScreenCombo, lockScreen() { return }
 
         var flags: CGEventFlags = []
         var keyName: String?
@@ -144,6 +148,58 @@ enum ActionRunner {
         down?.post(tap: .cghidEventTap)
         usleep(30_000)
         up?.post(tap: .cghidEventTap)
+    }
+
+    /// "Ctrl + Cmd + Q" → ["ctrl", "cmd", "q"].
+    static func keyParts(_ combo: String) -> [String] {
+        combo.lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .split(separator: "+")
+            .map(String.init)
+    }
+
+    // MARK: - Without Accessibility
+
+    /// Key presses sent without posting key events (see `sendKeys`), so
+    /// they work without Accessibility.
+    static func worksWithoutAccessibility(_ combo: String) -> Bool {
+        let parts = keyParts(combo)
+        if parts.count == 1, nowPlayingCommands[parts[0]] != nil { return true }
+        return Set(parts) == lockScreenCombo
+    }
+
+    /// `MRMediaRemoteCommand` values: what Control Centre's media buttons send.
+    static let nowPlayingCommands: [String: Int32] = [
+        "playpause": 2, "play": 2, "next": 4, "nexttrack": 4, "prev": 5, "prevtrack": 5,
+    ]
+
+    /// Control-Command-Q, macOS's Lock Screen shortcut.
+    static let lockScreenCombo: Set<String> = ["ctrl", "cmd", "q"]
+
+    /// A function of one of macOS's private frameworks, or nil when this
+    /// macOS no longer has it (the callers then fall back to key events).
+    private static func systemFunction(_ framework: String, _ name: String) -> UnsafeMutableRawPointer? {
+        guard let lib = dlopen(framework, RTLD_LAZY) else { return nil }
+        return dlsym(lib, name)
+    }
+
+    /// Sends a command to the app that is playing (Spotify, Music, a
+    /// browser...) through MediaRemote. False when it could not be sent.
+    static func sendNowPlaying(_ command: Int32) -> Bool {
+        guard let f = systemFunction("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
+                                     "MRMediaRemoteSendCommand") else { return false }
+        typealias SendCommand = @convention(c) (Int32, CFDictionary?) -> Bool
+        return unsafeBitCast(f, to: SendCommand.self)(command, nil)
+    }
+
+    /// Locks the screen at once, as the Lock Screen menu item does. False
+    /// when this macOS has no such function.
+    static func lockScreen() -> Bool {
+        guard let f = systemFunction("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login",
+                                     "SACLockScreenImmediate") else { return false }
+        typealias Lock = @convention(c) () -> Int32
+        _ = unsafeBitCast(f, to: Lock.self)()
+        return true
     }
 
     static func postMediaKey(_ id: Int) {
@@ -176,5 +232,25 @@ enum ActionRunner {
                 up.post(tap: .cghidEventTap)
             }
         }
+    }
+}
+
+extension ButtonAction {
+    /// Whether this action only works with Accessibility: key combos and
+    /// typed text are posted as key events, which macOS drops without it.
+    var needsAccessibility: Bool {
+        switch type {
+        case .text: return !value.isEmpty
+        case .keypress: return !value.isEmpty && !ActionRunner.worksWithoutAccessibility(value)
+        default: return false
+        }
+    }
+}
+
+extension Config {
+    /// Whether any key of any profile (D1–D4 or the DisplayPad) needs
+    /// Accessibility: without such a key, its absence is nothing to fix.
+    var needsAccessibility: Bool {
+        profiles.contains { p in (p.buttons + p.padButtons).contains { $0.action.needsAccessibility } }
     }
 }
