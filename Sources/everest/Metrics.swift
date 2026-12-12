@@ -232,3 +232,84 @@ enum Metrics {
         return 0
     }
 }
+
+/// Tells the listener when the volume of the default output may have
+/// changed: CoreAudio calls back on a volume or mute change of the device
+/// and on a switch of the default output, so nothing is read while the
+/// volume stays put. The callbacks only raise a flag; the keyboard session
+/// reads the volume and sends it from its own thread (one command at a time).
+enum VolumeWatcher {
+    private static let queue = DispatchQueue(label: "everest.volume-watcher")
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var dirty = true
+    nonisolated(unsafe) private static var started = false
+    /// The device whose volume is watched (only touched on `queue`).
+    nonisolated(unsafe) private static var device = AudioObjectID(kAudioObjectUnknown)
+
+    private static let deviceListener: AudioObjectPropertyListenerBlock = { _, _ in markDirty() }
+    private static let defaultListener: AudioObjectPropertyListenerBlock = { _, _ in
+        follow(defaultOutputDevice())
+        markDirty()
+    }
+
+    private static func markDirty() {
+        lock.lock(); dirty = true; lock.unlock()
+    }
+
+    /// Starts watching (once per process).
+    static func start() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, defaultListener)
+        queue.async { follow(defaultOutputDevice()) }
+    }
+
+    /// True once after each change (and at the start).
+    static func takeChange() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let was = dirty
+        dirty = false
+        return was
+    }
+
+    private static func defaultOutputDevice() -> AudioObjectID {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return id
+    }
+
+    /// The properties `Metrics.defaultOutputVolume` reads: mute, and the
+    /// volume on the main element or the first two channels.
+    private static var watched: [AudioObjectPropertyAddress] {
+        [kAudioObjectPropertyElementMain, 1, 2].map {
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                       mScope: kAudioDevicePropertyScopeOutput, mElement: $0)
+        } + [AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+                                        mScope: kAudioDevicePropertyScopeOutput,
+                                        mElement: kAudioObjectPropertyElementMain)]
+    }
+
+    /// Moves the device listeners to `new` (runs on `queue`).
+    private static func follow(_ new: AudioObjectID) {
+        guard new != device else { return }
+        for var addr in watched where device != kAudioObjectUnknown && AudioObjectHasProperty(device, &addr) {
+            AudioObjectRemovePropertyListenerBlock(device, &addr, queue, deviceListener)
+        }
+        device = new
+        for var addr in watched where device != kAudioObjectUnknown && AudioObjectHasProperty(device, &addr) {
+            AudioObjectAddPropertyListenerBlock(device, &addr, queue, deviceListener)
+        }
+    }
+}

@@ -176,8 +176,8 @@ enum Daemon {
         var lastAction = Date.distantPast
         var lastClock = Date()
         var lastMetrics = Date.distantPast
-        var lastVolume: UInt8?
-        var lastVolumeSent = Date.distantPast
+        var volumeDue = true
+        VolumeWatcher.start()
         var lastReply = Date()
 
         log("listening — \(cfg.buttons(for: profile).enumerated().map { "D\($0.offset + 1): \($0.element.name ?? $0.element.action.type.rawValue)" }.joined(separator: ", "))")
@@ -262,6 +262,7 @@ enum Daemon {
                 if stamp != configStamp {
                     configStamp = stamp
                     cfg = Config.load()
+                    volumeDue = true
                     log("config reloaded")
                 }
             }
@@ -318,15 +319,13 @@ enum Daemon {
                 kb.sendMetric(index: 4, value: m.ram)
             }
 
-            // The volume follows every pass (a CoreAudio read is cheap):
-            // sent at once when it changes, so the dial keeps up with the
-            // volume keys, and again every second in case the dial counted
-            // a turn of its own.
-            if cfg.monitorMode, let v = Metrics.defaultOutputVolume(),
-               v != lastVolume || now.timeIntervalSince(lastVolumeSent) >= 1 {
-                kb.sendVolume(v)
-                lastVolume = v
-                lastVolumeSent = now
+            // The volume, sent when macOS reports a change (see
+            // `VolumeWatcher`), so the dial keeps up with the volume keys
+            // without reading it when nothing changes; and once at the start
+            // of each connection or when the feed is switched on.
+            if cfg.monitorMode, VolumeWatcher.takeChange() || volumeDue {
+                volumeDue = false
+                if let v = Metrics.defaultOutputVolume() { kb.sendVolume(v) }
             }
 
             if now.timeIntervalSince(lastClock) >= 60 {
