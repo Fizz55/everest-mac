@@ -407,6 +407,28 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(FlashBusy.active)
     }
 
+    func testActionsWithoutAccessibility() {
+        // Sent without key events: no Accessibility needed.
+        for v in ["playpause", "next", "prev", "ctrl+cmd+q", "Cmd + Ctrl + Q"] {
+            XCTAssertFalse(ButtonAction(type: .keypress, value: v).needsAccessibility, v)
+        }
+        // Posted as key events: needed.
+        for v in ["cmd+shift+4", "mute", "volup", "ctrl+q"] {
+            XCTAssertTrue(ButtonAction(type: .keypress, value: v).needsAccessibility, v)
+        }
+        XCTAssertTrue(ButtonAction(type: .text, value: "hi").needsAccessibility)
+        XCTAssertFalse(ButtonAction(type: .shell, value: "true").needsAccessibility)
+
+        var cfg = Config()
+        for i in cfg.profiles.indices {
+            cfg.profiles[i].buttons = cfg.profiles[i].buttons.map { var b = $0; b.action = ButtonAction(type: .shell, value: "true"); return b }
+            cfg.profiles[i].padButtons = cfg.profiles[i].padButtons.map { var b = $0; b.action = ButtonAction(type: .noAction, value: ""); return b }
+        }
+        XCTAssertFalse(cfg.needsAccessibility)
+        cfg.profiles[0].buttons[3].action = ButtonAction(type: .keypress, value: "cmd+space")
+        XCTAssertTrue(cfg.needsAccessibility)
+    }
+
     func testPresets() {
         XCTAssertEqual(Set(ButtonPreset.all.map(\.id)).count, ButtonPreset.all.count, "preset ids are unique")
         for p in ButtonPreset.all {

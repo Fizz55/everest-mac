@@ -130,7 +130,8 @@ final class EverestModel: ObservableObject {
     /// layout, else the last one seen, else US (like Base Camp).
     var layout: KeyboardLayout { config.layoutOverride ?? detectedLayout ?? config.lastLayout ?? .us }
     /// Accessibility is what lets key-combo and typed-text actions reach
-    /// other apps; without it macOS drops them silently.
+    /// other apps; without it macOS drops them silently. True as well when
+    /// no configured key needs it (see `checkAccessibility`).
     @Published var accessibilityOK = ActionRunner.accessibilityGranted()
 
     // Lighting
@@ -248,6 +249,12 @@ final class EverestModel: ObservableObject {
     /// checked at its start and macOS may keep dropping its key events until
     /// it starts again, so it is restarted.
     private func checkAccessibility() {
+        // No key needs it (play/pause, next, previous and Lock work
+        // without it): nothing to ask for. No listener restart either.
+        if !config.needsAccessibility {
+            if !accessibilityOK { accessibilityOK = true }
+            return
+        }
         if ActionRunner.accessibilityGranted() {
             setAccessibility(true)
             return

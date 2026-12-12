@@ -69,7 +69,7 @@ enum Daemon {
 
         // From the app the permission is shown in its own banner, so don't
         // pop the system dialog again on every start.
-        if !ActionRunner.accessibilityGranted(prompt: !args.contains("--no-prompt")) {
+        if Config.load().needsAccessibility, !ActionRunner.accessibilityGranted(prompt: !args.contains("--no-prompt")) {
             log("""
             warning: Accessibility permission is not granted to this program.
             Key presses and typed text will be silently dropped by macOS.
