@@ -86,6 +86,7 @@ func usage() {
 
     Night mode
       night                         toggle night mode (keyboard lights, DisplayPad and sound off / back on)
+      lock                          lock the screen at once (no Accessibility needed)
 
     DisplayPad
       pad info|image|color|clear|brightness|keys
@@ -537,6 +538,10 @@ case "night":
     if NightMode.active && Config.load().nightSleepsDisplays { Thread.sleep(forTimeInterval: 4.5) }
     print(NightMode.active ? "Night mode on: lights off, sound muted (run `everest night` again, or press the night key, to undo)"
                            : "Night mode off: lights and sound back as they were")
+case "lock":
+    // For shell actions that lock and then do more (e.g. turn the display
+    // off): the key-combo action is a single step.
+    exit(ActionRunner.lockScreen() ? 0 : 1)
 case "ax-check":
     // Internal (the app's banner): a fresh process sees a permission just
     // granted, which the long-running app process may not.
