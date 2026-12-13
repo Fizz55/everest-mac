@@ -192,6 +192,11 @@ enum Daemon {
         var lastMetrics = Date.distantPast
         var volumeDue = true
         var lastVolume: UInt8?
+        // A keyboard that has just started up (after a wake or a replug)
+        // can drop the first readout and keep showing its own level: send
+        // it again a few times while it settles.
+        let sessionStart = Date()
+        var volumeResends: [TimeInterval] = [2, 5, 10]
         VolumeWatcher.start()
         var lastReply = Date()
 
@@ -335,8 +340,13 @@ enum Daemon {
 
             // The volume, sent when macOS reports a change (see
             // `VolumeWatcher`), so the dial keeps up with the volume keys
-            // without reading it when nothing changes; and once at the start
-            // of each connection or when the feed is switched on.
+            // without reading it when nothing changes; and at the start of
+            // each connection (see `volumeResends`) or when the feed is
+            // switched on.
+            if let next = volumeResends.first, now.timeIntervalSince(sessionStart) >= next {
+                volumeResends.removeFirst()
+                volumeDue = true
+            }
             if cfg.volumeSync, VolumeWatcher.takeChange() || volumeDue {
                 // One change can come as several notifications (the main
                 // element and the channels): send each new value once.
