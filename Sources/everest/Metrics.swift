@@ -254,6 +254,7 @@ enum VolumeWatcher {
 
     private static func markDirty() {
         lock.lock(); dirty = true; lock.unlock()
+        RunLoopWaker.wake()
     }
 
     /// Starts watching (once per process).

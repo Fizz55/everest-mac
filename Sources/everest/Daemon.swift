@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Marker file: a picture transfer is running, the daemon must stay off the
@@ -92,6 +93,13 @@ enum Daemon {
 
         // The DisplayPad is a device of its own, served on its own thread.
         if !args.contains("--no-pad") { PadDaemon.start() }
+
+        // The keyboard session sleeps until the keyboard says something;
+        // these wake it for everything else that needs it at once.
+        RunLoopWaker.install()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
+        ) { _ in RunLoopWaker.wake() }
         // Night mode keeps the Mac's screens dark until the night key.
         NightScreens.start()
 
@@ -166,8 +174,14 @@ enum Daemon {
         var displaysFixes = 0
         let startMode = cfg.profileIndex(profile).flatMap { cfg.profiles[$0].dialMode } ?? cfg.mainDisplayMode
         if let mode = Proto.MainMode(rawValue: startMode) { kb.setMainMode(mode) }
-        var lastProfileQuery = Date()
-        var lastFrontCheck = Date.distantPast
+        // The keyboard is asked something twice a second, `11 14` (state)
+        // and `11 00` (firmware info, with the profile picked on the dial)
+        // in turn: one query at a time, as its single command buffer wants.
+        // The answers show it is still there; D1–D4 presses it sends by
+        // itself, and they wake the session at once.
+        var lastQuery = Date.distantPast
+        var askState = true
+        let queryEvery: TimeInterval = 0.5
         let switcher = AutoSwitcher()
         neutralise(profile)
         log("profile \(profile) active")
@@ -204,21 +218,20 @@ enum Daemon {
 
             // A failed write means the device is gone (unplugged, or the
             // USB port reset): drop the session and reconnect.
-            do {
-                try kb.transport.write(Proto.keepalive)
-
-                // Follow the dial's Profile menu.
-                if now.timeIntervalSince(lastProfileQuery) >= 1 {
-                    lastProfileQuery = now
-                    try kb.transport.write(Proto.packet([0x11, 0x00]))
+            if now.timeIntervalSince(lastQuery) >= queryEvery {
+                lastQuery = now
+                do {
+                    // State (`11 14`), or the dial's Profile menu (`11 00`).
+                    try kb.transport.write(askState ? Proto.keepalive : Proto.packet([0x11, 0x00]))
+                    askState.toggle()
+                } catch {
+                    return false
                 }
-            } catch {
-                return false
             }
 
-            // Profiles linked to apps.
-            if now.timeIntervalSince(lastFrontCheck) >= 0.5 {
-                lastFrontCheck = now
+            // Profiles linked to apps (woken by the app switch, and checked
+            // on every pass: `update` returns at once while it is the same).
+            do {
                 if let target = switcher.update(frontApp: AutoSwitcher.frontmostBundleID, current: profile, config: cfg),
                    let i = cfg.profileIndex(target) {
                     ProfileSwitch.activate(cfg.profiles[i], keyboard: kb)
@@ -269,7 +282,7 @@ enum Daemon {
             }
 
             // Drain everything the keyboard has to say.
-            while let packet = kb.transport.read(timeout: 0.05) {
+            while let packet = kb.transport.read(timeout: 0) {
                 if verbose {
                     stderr("rx \(packet.prefix(16).map { String(format: "%02x", $0) }.joined(separator: " "))")
                 }
@@ -340,7 +353,9 @@ enum Daemon {
                            twelveHour: cfg.clockFormat == "12h")
             }
 
-            Thread.sleep(forTimeInterval: 0.15)
+            // Until the keyboard sends something (a key, an answer), a wake
+            // (volume, profile key, app switch) or the next query is due.
+            kb.transport.waitForInput(timeout: max(0.01, lastQuery.addingTimeInterval(queryEvery).timeIntervalSinceNow))
             return true
         }
         while autoreleasepool(invoking: tick) {}
