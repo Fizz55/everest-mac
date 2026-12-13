@@ -146,6 +146,27 @@ final class Transport {
         }
     }
 
+    /// Sleeps until the keyboard sends something, `RunLoopWaker.wake()` is
+    /// called, or `timeout` passes; reads nothing. Unlike `read`, it does
+    /// not wake up every 20 ms: the run loop sleeps until one of its sources
+    /// fires (the input report callback, the waker).
+    func waitForInput(timeout: TimeInterval) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            lock.lock(); let ready = !inbox.isEmpty; lock.unlock()
+            let left = deadline.timeIntervalSinceNow
+            if ready || left <= 0 { return }
+            let result = CFRunLoopRunInMode(.defaultMode, left, true)
+            switch result {
+            case .handledSource, .stopped: return
+            // No source on this thread's run loop (the device was opened on
+            // another thread): nothing can wake it, so just wait.
+            case .finished: Thread.sleep(forTimeInterval: min(0.05, max(0, left))); return
+            default: continue
+            }
+        }
+    }
+
     /// Drain any packets already queued.
     func flush() {
         while pop() != nil {}
@@ -202,5 +223,30 @@ final class Transport {
     deinit {
         close()
         reportBuffer.deallocate()
+    }
+}
+
+/// Wakes a thread sleeping in `Transport.waitForInput` from any thread (a
+/// volume change, a profile key on the DisplayPad, the front app changing).
+enum RunLoopWaker {
+    nonisolated(unsafe) private static var source: CFRunLoopSource?
+    nonisolated(unsafe) private static var runLoop: CFRunLoop?
+
+    /// Adds the waker to the calling thread's run loop (once).
+    static func install() {
+        guard source == nil else { return }
+        var context = CFRunLoopSourceContext()
+        context.perform = { _ in }   // waking is all it does
+        let s = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context)
+        let rl = CFRunLoopGetCurrent()
+        CFRunLoopAddSource(rl, s, .defaultMode)
+        source = s
+        runLoop = rl
+    }
+
+    static func wake() {
+        guard let source, let runLoop else { return }
+        CFRunLoopSourceSignal(source)
+        CFRunLoopWakeUp(runLoop)
     }
 }

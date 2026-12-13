@@ -75,6 +75,7 @@ enum ProfileRequest {
 
     static func post(_ value: String) {
         lock.lock(); pending = value; lock.unlock()
+        RunLoopWaker.wake()
     }
 
     static func take() -> String? {
